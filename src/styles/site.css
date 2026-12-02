@@ -301,7 +301,7 @@ pre {
 }
 
 .gig__when {
-  grid-row: span 4;
+  grid-row: span 5;
   font-family: var(--mono-font);
   font-size: 0.9rem;
 }
@@ -319,6 +319,12 @@ pre {
 .gig__desc {
   margin: 0.25rem 0 0;
   font-size: 0.9rem;
+}
+
+.gig__why {
+  margin: 0.25rem 0 0;
+  font-size: 0.9rem;
+  font-style: italic;
 }
 
 .gig--pick .gig__title a {
@@ -344,10 +350,8 @@ pre {
   background: var(--hot);
 }
 
-.gigs__venue {
-  margin: 1rem 0 0.25rem;
-  font-family: var(--fun-font);
-  color: #000080;
+.chip--tag {
+  background: #006060;
 }
 
 .gigs__more {

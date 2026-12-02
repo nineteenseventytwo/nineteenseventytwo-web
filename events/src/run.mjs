@@ -21,6 +21,7 @@ import { londonToday, shiftDays, recurringDates } from './dates.mjs';
 const root = join(dirname(fileURLToPath(import.meta.url)), '..');
 const WINDOW_DAYS = 90;
 const DESCRIPTION_MAX = 200;
+const LINEUP_MAX = 8;
 
 function arg(name, fallback = null) {
   const i = process.argv.indexOf(`--${name}`);
@@ -139,6 +140,9 @@ async function main() {
         venue: e.venue,
         url: e.url,
         description: trim(e.description),
+        // For the model half of the scorer (judge.mjs): the title alone often
+        // hides who is actually playing.
+        lineup: (e.lineup ?? []).slice(0, LINEUP_MAX),
         score,
         reasons,
         format,
@@ -147,7 +151,15 @@ async function main() {
     })
     .sort((a, b) => a.date.localeCompare(b.date) || (a.time ?? '').localeCompare(b.time ?? '') || b.score - a.score);
 
-  const payload = { generated_at: new Date().toISOString(), today, window_days: WINDOW_DAYS, sources, events: scored };
+  // What judge.mjs knows about me. Here rather than baked into its image, so
+  // editing the watchlist reaches the model on the next weekly run.
+  const profile = {
+    taste: String(watchlist.taste ?? '').trim(),
+    favourites: (watchlist.artists ?? []).map((a) => (typeof a === 'string' ? a : a.name)),
+    genres: Object.keys(watchlist.genres ?? {}),
+  };
+
+  const payload = { generated_at: new Date().toISOString(), today, window_days: WINDOW_DAYS, profile, sources, events: scored };
   await mkdir(dirname(out), { recursive: true });
   await writeFile(out, JSON.stringify(payload, null, 1));
   await saveCache();

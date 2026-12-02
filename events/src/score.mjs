@@ -1,5 +1,7 @@
-// Scoring (plan 09, W3): rules first, behind an interface, so a model-based
-// scorer can replace RulesScorer later without touching fetch or publish.
+// Scoring (plan 09, W3): rules first, behind an interface. The model half
+// (judge.mjs) runs later, in the cluster, and adds verdicts beside these
+// scores rather than replacing them: the page falls back to the rules for
+// any gig the model has not judged (public/js/picks.js).
 //
 //   interface Scorer {
 //     score(event): { score: number, reasons: string[], format: 'band' | 'dj' }

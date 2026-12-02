@@ -96,10 +96,11 @@ diagramAlt: What the diagram shows, in a sentence or three - read aloud in its p
 **Upcoming gigs** come from the weekly `gigs` workflow (Mondays 06:00 UTC, or
 run it by hand from the Actions tab). Three files steer it:
 
-- `events/config/watchlist.yaml` - favourite artists and genre keywords. A
-  favourite scores 10; a genre adds its weight if it is in the title or
-  lineup, half that if only in the description. Ordinary-word artist names
-  (`Nothing`, `Hum`) need `exact: true`.
+- `events/config/watchlist.yaml` - `taste` (a paragraph in my words),
+  favourite artists and genre keywords. A favourite scores 10; a genre adds
+  its weight if it is in the title or lineup, half that if only in the
+  description. Ordinary-word artist names (`Nothing`, `Hum`) need
+  `exact: true`.
 - `events/config/venues.yaml` - which venues are read, and how.
 - `events/manual-events.yaml` - gigs to add by hand (SJQ,
   open mics, anything off Instagram):
@@ -116,6 +117,18 @@ events:
 
 Changes to these files take effect on the next run - merge, then run the
 `gigs` workflow by hand if you do not want to wait for Monday.
+
+**Who picks.** Keywords score every gig, but the page prefers the model: an
+hour after the `gigs` workflow, a CronJob in the cluster (platform repo,
+`apps/gigs/`) wakes the GPU PC, asks Llama about each new listing
+(`events/src/judge.mjs`) - is it a live band, 0-10 how much is it my thing,
+one line why - and writes `/verdicts.json`. Picks are live acts with a vibe
+of 6 or more; Noteworthy is each venue's closest live act that did not make
+Picks. A gig with no verdict falls back to its keyword score, so a week the
+PC was off just means keyword picks for the new listings, and a Slack alert
+to go and wake it. `taste` and the favourites reach the model through
+events.json, so editing the watchlist re-asks about everything on the next
+run.
 
 **Gigs you went to** are a content collection, like anime - one file each in
 `src/content/gigs/`, newest first under "Been there":

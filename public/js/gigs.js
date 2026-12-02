@@ -1,9 +1,10 @@
 // Renders "Coming up" on /events/ from /events.json (written weekly by the
-// gig job). Plain DOM: every value from the file is set with textContent and
+// gig job) and /verdicts.json (the model's verdicts, written by the cluster
+// job after it - optional: without it every gig falls back to the rules). Plain DOM: every value from the file is set with textContent and
 // links are http(s) only - the data comes from scraped venue pages, so none
 // of it is ever treated as HTML. No inline styles (CSP): classes only.
 
-import { choosePicks } from './picks.js';
+import { choosePicks, judge, PICK_VIBE } from './picks.js';
 
 const STALE_DAYS = 9; // weekly job, plus a little slack
 
@@ -37,7 +38,8 @@ function daysAgo(iso) {
 }
 
 function gigItem(e, { detailed, showVenue = true }) {
-  const li = el('li', 'gig' + (e.score > 0 ? ' gig--pick' : ''));
+  const j = e.judged;
+  const li = el('li', 'gig' + (j && j.live && j.vibe >= PICK_VIBE ? ' gig--pick' : ''));
   li.append(el('span', 'gig__when', fmtDate(e.date) + (e.time ? ` ${e.time}` : '')));
 
   const title = el('span', 'gig__title');
@@ -52,20 +54,24 @@ function gigItem(e, { detailed, showVenue = true }) {
   }
   li.append(title);
 
-  const where = [showVenue && e.venue, e.format === 'dj' && 'DJ night'].filter(Boolean).join(' · ');
+  const where = [showVenue && e.venue, j && !j.live && 'not live'].filter(Boolean).join(' · ');
   if (where) li.append(el('span', 'gig__venue', where));
 
-  if (e.reasons?.length) {
+  const tags = j?.tags ?? [];
+  if (e.reasons?.length || tags.length) {
     const chips = el('span', 'gig__chips');
-    for (const r of e.reasons) chips.append(el('span', r.startsWith('favourite') ? 'chip chip--fav' : 'chip', r.replace(/^favourite: /, '★ ')));
+    for (const r of e.reasons ?? []) chips.append(el('span', r.startsWith('favourite') ? 'chip chip--fav' : 'chip', r.replace(/^favourite: /, '★ ')));
+    for (const t of tags) chips.append(el('span', 'chip chip--tag', t));
     li.append(chips);
   }
 
+  // The model's one line says why it is here; the venue's blurb says what it is.
+  if (detailed && j?.why) li.append(el('p', 'gig__why', j.why));
   if (detailed && e.description) li.append(el('p', 'gig__desc', e.description));
   return li;
 }
 
-function render(data) {
+function render([data, verdictFile]) {
   const age = daysAgo(data.generated_at);
   const updated = new Date(data.generated_at).toLocaleDateString('en-GB', { weekday: 'long', day: 'numeric', month: 'short' });
   status.textContent = `Updated ${updated} (${age === 0 ? 'today' : age === 1 ? 'yesterday' : `${age} days ago`}).`;
@@ -85,7 +91,16 @@ function render(data) {
     return;
   }
 
-  const { picks, noteworthy } = choosePicks(events);
+  const verdicts = verdictFile?.verdicts ?? null;
+  const judgedCount = verdicts ? events.filter((e) => verdicts[e.id]).length : 0;
+  status.textContent +=
+    judgedCount === events.length
+      ? ` Picked by ${verdictFile.model}.`
+      : judgedCount > 0
+        ? ` Picked by ${verdictFile.model}; ${events.length - judgedCount} newer listings by keyword until it catches up.`
+        : ' Picked by keyword this week - the model has not judged this list.';
+
+  const { picks, noteworthy } = choosePicks(events, verdicts);
   if (picks.length) {
     root.append(el('h3', null, 'Picks'));
     const ul = el('ul', 'gigs');
@@ -93,31 +108,35 @@ function render(data) {
     root.append(ul);
   }
   if (noteworthy.length) {
-    const total = noteworthy.reduce((n, g) => n + g.events.length + g.more, 0);
-    root.append(el('h3', null, `Noteworthy (${total})`));
-    for (const g of noteworthy) {
-      root.append(el('h4', 'gigs__venue', g.venue));
-      const ul = el('ul', 'gigs');
-      for (const e of g.events) ul.append(gigItem(e, { detailed: false, showVenue: false }));
-      root.append(ul);
-      if (g.more) root.append(el('p', 'gigs__more', `+ ${g.more} more here - see "Everything" below.`));
-    }
+    root.append(el('h3', null, 'Noteworthy'));
+    root.append(el('p', 'gigs__more', 'The closest live act at each venue that did not make Picks.'));
+    const ul = el('ul', 'gigs');
+    for (const { event } of noteworthy) ul.append(gigItem(event, { detailed: true }));
+    root.append(ul);
   }
 
   const details = el('details', 'gigs__all');
   details.append(el('summary', null, `Everything at my venues (${events.length})`));
   const ul = el('ul', 'gigs');
-  for (const e of events) ul.append(gigItem(e, { detailed: false }));
+  for (const e of judge(events, verdicts)) ul.append(gigItem(e, { detailed: false }));
   details.append(ul);
   root.append(details);
 }
 
-fetch(root.dataset.src, { cache: 'no-cache' })
-  .then((res) => {
-    if (res.status === 404) throw new Error('none');
-    if (!res.ok) throw new Error(`HTTP ${res.status}`);
-    return res.json();
-  })
+// Verdicts are optional: any failure there means rules only, never no page.
+const verdictsReq = root.dataset.verdicts
+  ? fetch(root.dataset.verdicts, { cache: 'no-cache' })
+      .then((res) => (res.ok ? res.json() : null))
+      .catch(() => null)
+  : Promise.resolve(null);
+
+const eventsReq = fetch(root.dataset.src, { cache: 'no-cache' }).then((res) => {
+  if (res.status === 404) throw new Error('none');
+  if (!res.ok) throw new Error(`HTTP ${res.status}`);
+  return res.json();
+});
+
+Promise.all([eventsReq, verdictsReq])
   .then(render)
   .catch((err) => {
     status.textContent =
