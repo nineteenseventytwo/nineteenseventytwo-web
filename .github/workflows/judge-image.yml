@@ -1,0 +1,89 @@
+name: judge-image
+
+# Builds the gig judge image (events/Dockerfile) for the platform repo's
+# apps/gigs/ CronJob, and prints the digest to pin there. Pull requests build
+# and scan it; only main pushes: the platform repo pins by digest, so an
+# image from a branch would be a pin to something that never merged.
+#
+# Plain docker on the arm64 runner rather than the docker/* actions: one tiny
+# image needs no buildx cache, and that is three fewer third-party actions to
+# pin. arm64 because the cluster is arm64-only (platform ADR-0011).
+#
+# Build, scan, and only then push - a vulnerable image is never published.
+# Same bar as the platform's weekly image-vuln-scan (critical, fixable only).
+on:
+  push:
+    branches: [main]
+    paths:
+      - events/src/judge.mjs
+      - events/Dockerfile
+      - events/judge-version.txt
+      - .github/workflows/judge-image.yml
+  pull_request:
+    paths:
+      - events/src/judge.mjs
+      - events/Dockerfile
+      - events/judge-version.txt
+      - .github/workflows/judge-image.yml
+  workflow_dispatch: {}
+
+permissions:
+  contents: read
+
+concurrency:
+  group: judge-image
+  cancel-in-progress: false
+
+jobs:
+  publish:
+    runs-on: ubuntu-24.04-arm
+    permissions:
+      contents: read
+      packages: write
+    env:
+      IMAGE: ghcr.io/${{ github.repository_owner }}/gig-judge
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7
+
+      - name: Read version
+        id: version
+        run: echo "version=$(cat events/judge-version.txt)" >> "$GITHUB_OUTPUT"
+
+      - name: Build
+        run: >-
+          docker build events
+          --file events/Dockerfile
+          --build-arg IMAGE_VERSION=${{ steps.version.outputs.version }}
+          --tag "$IMAGE:${{ steps.version.outputs.version }}"
+
+      - name: Scan image (Trivy)
+        uses: aquasecurity/trivy-action@ed142fd0673e97e23eac54620cfb913e5ce36c25 # v0.36.0
+        with:
+          image-ref: ${{ env.IMAGE }}:${{ steps.version.outputs.version }}
+          severity: CRITICAL
+          ignore-unfixed: true
+          exit-code: "1"
+          format: table
+
+      - name: Push
+        if: github.ref == 'refs/heads/main'
+        env:
+          GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
+        run: |
+          echo "$GH_TOKEN" | docker login ghcr.io -u "${{ github.actor }}" --password-stdin
+          docker push "$IMAGE:${{ steps.version.outputs.version }}"
+
+      # What the platform manifest needs is the digest, not the tag. An empty
+      # one means the push did not happen and the pin would be to nothing.
+      - name: Report the digest for the platform manifest
+        if: github.ref == 'refs/heads/main'
+        run: |
+          ref=$(docker inspect --format '{{index .RepoDigests 0}}' "$IMAGE:${{ steps.version.outputs.version }}")
+          test -n "$ref" || { echo "::error::no digest - the image was not pushed"; exit 1; }
+          {
+            echo "### gig-judge ${{ steps.version.outputs.version }} published"
+            echo
+            echo '```yaml'
+            echo "image: $ref"
+            echo '```'
+          } >> "$GITHUB_STEP_SUMMARY"

@@ -1,0 +1,276 @@
+// The model half of the gig scorer (plan 09, W3): ask a local Llama whether
+// each gig is a live band and whether it is my kind of thing, and write the
+// answers to verdicts.json for the Gigs page to read beside events.json.
+//
+//   node events/src/judge.mjs --events <url|file> [--previous <url|file>] --out verdicts.json \
+//     --ollama http://192.168.20.210:11434 [--model llama3.1:8b] \
+//     [--wake-mac aa:bb:cc:dd:ee:ff] [--wake-broadcast 192.168.20.255] [--wait 180]
+//
+// It runs in the cluster (platform apps/gigs/), because only the cluster can
+// reach the GPU host - not in the weekly GitHub job, which publishes
+// events.json on rules alone and never waits on the PC. The page falls back
+// to the rules for any gig without a verdict, so a run that fails costs the
+// week's new listings their verdicts and nothing else.
+//
+// Verdicts are cached: one is reused while the listing, the profile and the
+// prompt are unchanged, so a normal week only asks about the new listings.
+//
+// Exit codes: 0 written (possibly with some gigs left to the rules), 1 every
+// judgement failed or bad input, 3 the GPU host never answered - the one the
+// platform's alert names, because the fix is to go and wake the PC.
+//
+// No dependencies: Node's own fetch, crypto and dgram, so the image is Node
+// and this file.
+
+import { readFile, writeFile } from 'node:fs/promises';
+import { createHash } from 'node:crypto';
+import { createSocket } from 'node:dgram';
+import { pathToFileURL } from 'node:url';
+
+// Bump when the prompt or schema changes in a way that should re-ask about
+// every gig, not just new ones.
+export const PROMPT_VERSION = 1;
+export const EXIT_UNREACHABLE = 3;
+
+export const TAGS = ['chill', 'local', 'up-and-coming', 'close to my favourites'];
+
+// Ollama's structured outputs: the reply is constrained to this shape.
+export const VERDICT_SCHEMA = {
+  type: 'object',
+  properties: {
+    live_band: { type: 'boolean' },
+    vibe: { type: 'integer', minimum: 0, maximum: 10 },
+    tags: { type: 'array', items: { type: 'string', enum: TAGS } },
+    why: { type: 'string' },
+  },
+  required: ['live_band', 'vibe', 'tags', 'why'],
+};
+
+const sha = (s) => createHash('sha1').update(s).digest('hex').slice(0, 12);
+
+/** Changes when anything the model is told about me, or how, changes. */
+export function profileHash(profile, model) {
+  return sha(JSON.stringify([PROMPT_VERSION, model, profile.taste, profile.favourites, profile.genres]));
+}
+
+/** Changes when anything the model is told about the gig changes. */
+export function listingHash(e) {
+  return sha(JSON.stringify([e.title, e.venue, e.date, e.lineup ?? [], e.description ?? '']));
+}
+
+export function systemPrompt(profile) {
+  return [
+    'You pick gigs for one person in East London, from venue listings.',
+    '',
+    'Their taste, in their own words:',
+    profile.taste || '(not given)',
+    '',
+    `Favourite artists: ${profile.favourites.join(', ') || '(none)'}.`,
+    `Genres they follow: ${profile.genres.join(', ') || '(none)'}.`,
+    '',
+    'For the one listing you are given, answer in JSON:',
+    '- live_band: true only if musicians perform live on stage - a band, solo artist, ensemble,',
+    '  jazz group, tribute or parody band, or an open mic. False for DJ sets, club nights,',
+    '  "indie disco" or "emo night" style nights where records are played, quizzes, comedy,',
+    '  film, markets and workshops, whatever genre they name.',
+    '- vibe: 0-10, how much they would want to go. 9-10 a favourite or squarely their sound.',
+    '  6-8 clearly in their genres. 4-5 not their genre, but a chill band, or a local or',
+    '  up-and-coming act worth catching. 0-3 not for them.',
+    `- tags: any that apply, from: ${TAGS.join(', ')}. Use "local" and "up-and-coming" only when`,
+    '  the listing says so (a debut, a first headline show, a London band, a launch). Never guess.',
+    '- why: one sentence of at most 20 words, to them, saying what the act is and why it fits or',
+    '  not. If you do not know the act, say so - judge from the listing alone and never invent',
+    '  facts about a band.',
+  ].join('\n');
+}
+
+export function listingPrompt(e) {
+  return [
+    `Title: ${e.title}`,
+    `Venue: ${e.venue || 'unknown'}`,
+    `Date: ${e.date}${e.time ? ` ${e.time}` : ''}`,
+    `Lineup: ${(e.lineup ?? []).join(', ') || 'not listed'}`,
+    `Description: ${e.description || 'none'}`,
+  ].join('\n');
+}
+
+/** Whatever the model said, as a verdict the page can trust the shape of. */
+export function normalizeVerdict(raw) {
+  const v = typeof raw === 'string' ? JSON.parse(raw) : raw;
+  if (typeof v?.live_band !== 'boolean') throw new Error('no live_band');
+  const vibe = Math.round(Number(v.vibe));
+  if (!Number.isFinite(vibe)) throw new Error('no vibe');
+  return {
+    live_band: v.live_band,
+    vibe: Math.min(10, Math.max(0, vibe)),
+    tags: [...new Set((Array.isArray(v.tags) ? v.tags : []).filter((t) => TAGS.includes(t)))],
+    why: String(v.why ?? '').trim().slice(0, 200),
+  };
+}
+
+export async function askOllama({ base, model, profile, event, fetchImpl = fetch, timeoutMs = 120_000 }) {
+  const res = await fetchImpl(new URL('/api/chat', base), {
+    method: 'POST',
+    headers: { 'content-type': 'application/json' },
+    body: JSON.stringify({
+      model,
+      stream: false,
+      format: VERDICT_SCHEMA,
+      options: { temperature: 0 },
+      messages: [
+        { role: 'system', content: systemPrompt(profile) },
+        { role: 'user', content: listingPrompt(event) },
+      ],
+    }),
+    signal: AbortSignal.timeout(timeoutMs),
+  });
+  if (!res.ok) throw new Error(`ollama HTTP ${res.status}`);
+  const body = await res.json();
+  return normalizeVerdict(body?.message?.content);
+}
+
+/**
+ * Which events need asking, and the verdicts that can be kept. A verdict is
+ * kept only for a gig still listed, unchanged, under the same profile.
+ */
+export function plan(events, previous, pHash) {
+  const keep = {};
+  const ask = [];
+  const prev = previous?.profile_hash === pHash ? previous.verdicts ?? {} : {};
+  for (const e of events) {
+    const hash = listingHash(e);
+    if (prev[e.id]?.hash === hash) keep[e.id] = prev[e.id];
+    else ask.push({ event: e, hash });
+  }
+  return { keep, ask };
+}
+
+export function magicPacket(mac) {
+  const hex = String(mac).replace(/[^0-9a-f]/gi, '');
+  if (hex.length !== 12) throw new Error(`not a MAC address: ${mac}`);
+  const addr = Buffer.from(hex, 'hex');
+  return Buffer.concat([Buffer.alloc(6, 0xff), ...Array(16).fill(addr)]);
+}
+
+/** Wake-on-LAN. Fire and forget: whether it worked shows in waitForOllama. */
+export async function wake(mac, broadcast) {
+  const packet = magicPacket(mac);
+  const sock = createSocket('udp4');
+  try {
+    await new Promise((resolve, reject) => sock.bind(() => resolve()).once('error', reject));
+    sock.setBroadcast(true);
+    for (let i = 0; i < 3; i++) {
+      await new Promise((resolve, reject) => sock.send(packet, 9, broadcast, (err) => (err ? reject(err) : resolve())));
+    }
+  } finally {
+    sock.close();
+  }
+}
+
+/** True once Ollama answers /api/tags (one of the three paths the GPU host's proxy admits). */
+export async function waitForOllama(base, { waitMs, fetchImpl = fetch, everyMs = 5000 }) {
+  const until = Date.now() + waitMs;
+  for (;;) {
+    try {
+      const res = await fetchImpl(new URL('/api/tags', base), { signal: AbortSignal.timeout(everyMs) });
+      if (res.ok) return true;
+    } catch {
+      // asleep, booting, or in Windows - keep trying until the deadline
+    }
+    if (Date.now() >= until) return false;
+    await new Promise((r) => setTimeout(r, everyMs));
+  }
+}
+
+async function load(src, { optional = false } = {}) {
+  if (/^https?:\/\//.test(src)) {
+    const res = await fetch(src, { headers: { 'cache-control': 'no-cache' } });
+    if (optional && (res.status === 404 || res.status === 403)) return null;
+    if (!res.ok) throw new Error(`${src}: HTTP ${res.status}`);
+    return res.json();
+  }
+  try {
+    return JSON.parse(await readFile(src, 'utf8'));
+  } catch (e) {
+    if (optional && e.code === 'ENOENT') return null;
+    throw e;
+  }
+}
+
+function arg(name, fallback = null) {
+  const i = process.argv.indexOf(`--${name}`);
+  return i > 0 ? process.argv[i + 1] : fallback;
+}
+
+async function main() {
+  const eventsSrc = arg('events');
+  const out = arg('out');
+  const base = arg('ollama', process.env.OLLAMA_URL);
+  const model = arg('model', process.env.OLLAMA_MODEL ?? 'llama3.1:8b');
+  const mac = arg('wake-mac', process.env.WAKE_MAC);
+  const broadcast = arg('wake-broadcast', process.env.WAKE_BROADCAST ?? '255.255.255.255');
+  const waitMs = Number(arg('wait', '180')) * 1000;
+  if (!eventsSrc || !out || !base) {
+    console.error('usage: judge.mjs --events <url|file> --out <file> --ollama <url> [--previous <url|file>]');
+    process.exit(1);
+  }
+
+  const data = await load(eventsSrc);
+  const previous = await load(arg('previous', out), { optional: true });
+  const events = data.events ?? [];
+  const profile = data.profile ?? { taste: '', favourites: [], genres: [] };
+  const pHash = profileHash(profile, model);
+  const { keep, ask } = plan(events, previous, pHash);
+  console.log(`${events.length} events: ${Object.keys(keep).length} verdicts kept, ${ask.length} to ask ${model}`);
+
+  const verdicts = { ...keep };
+  if (ask.length) {
+    if (mac) {
+      await wake(mac, broadcast).catch((e) => console.error(`wake-on-LAN failed to send: ${e.message}`));
+    }
+    if (!(await waitForOllama(base, { waitMs }))) {
+      console.error(
+        `GPU host unreachable: ${base} did not answer within ${waitMs / 1000}s` +
+          `${mac ? ' of a wake-on-LAN packet' : ''}. Is the PC booted into Linux?`,
+      );
+      process.exit(EXIT_UNREACHABLE);
+    }
+    let failed = 0;
+    for (const [i, { event, hash }] of ask.entries()) {
+      let v = null;
+      for (let attempt = 1; attempt <= 2 && !v; attempt++) {
+        try {
+          v = await askOllama({ base, model, profile, event });
+        } catch (e) {
+          if (attempt === 2) console.error(`  ${event.title}: ${e.message}`);
+        }
+      }
+      if (v) verdicts[event.id] = { hash, ...v };
+      else failed += 1;
+      if ((i + 1) % 25 === 0) console.log(`  ${i + 1}/${ask.length}`);
+    }
+    console.log(`asked ${ask.length}, ${failed} left to the rules`);
+    if (failed === ask.length) {
+      console.error('every judgement failed - not writing');
+      process.exit(1);
+    }
+  }
+
+  const payload = {
+    generated_at: new Date().toISOString(),
+    events_generated_at: data.generated_at ?? null,
+    model,
+    profile_hash: pHash,
+    verdicts,
+  };
+  await writeFile(out, JSON.stringify(payload, null, 1));
+  const live = Object.values(verdicts).filter((v) => v.live_band).length;
+  console.log(`${Object.keys(verdicts).length} verdicts (${live} live) -> ${out}`);
+}
+
+if (import.meta.url === pathToFileURL(process.argv[1]).href) {
+  main().catch((e) => {
+    console.error(e);
+    process.exit(1);
+  });
+}
