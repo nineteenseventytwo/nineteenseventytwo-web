@@ -91,6 +91,18 @@ diagramAlt: What the diagram shows, in a sentence or three - read aloud in its p
   attributes like `fill="#c0c0c0"` and `font-size="13"`.
 - The build fails if there is a `diagram` without `diagramAlt`.
 
+**Demo clip** - an animated GIF beside the Markdown file, shown above the
+diagram:
+
+```markdown
+demo: ./saxflash.gif
+demoAlt: What happens in the clip, in a sentence
+```
+
+- It is served exactly as it is, so keep it small: a few hundred pixels wide
+  and a couple of MB at most.
+- The build fails if there is a `demo` without `demoAlt`.
+
 ## Gigs - `events/` and `src/content/gigs/`
 
 **Upcoming gigs** come from the weekly `gigs` workflow (Mondays 06:00 UTC, or

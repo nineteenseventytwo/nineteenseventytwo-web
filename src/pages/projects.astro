@@ -14,6 +14,18 @@ const rendered = await Promise.all(projects.map(async (p) => ({ p, Content: (awa
     <article class="entry">
       <h2>{p.data.title}</h2>
       <p><strong>{p.data.summary}</strong></p>
+      {p.data.demo && (
+        <figure>
+          <img
+            src={p.data.demo.src}
+            width={p.data.demo.width}
+            height={p.data.demo.height}
+            alt={p.data.demoAlt}
+            loading="lazy"
+            decoding="async"
+          />
+        </figure>
+      )}
       {p.data.diagram && (
         <figure>
           <a href={p.data.diagram.src}>

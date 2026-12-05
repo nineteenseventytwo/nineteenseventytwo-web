@@ -46,9 +46,15 @@ const projects = defineCollection({
         order: z.number().int(),
         url: z.url().optional(),
         repo: z.url().optional(),
+        // A short clip of the finished thing, as an animated GIF. Served as-is
+        // (the page uses .src, so Astro does not re-encode it), so keep it
+        // small - a few hundred pixels wide and a couple of MB at most.
+        demo: image().optional(),
+        demoAlt: z.string().optional(),
         diagram: image().optional(),
         diagramAlt: z.string().optional(),
       })
+      .refine((p) => !p.demo || p.demoAlt, { message: 'a demo needs demoAlt' })
       .refine((p) => !p.diagram || p.diagramAlt, { message: 'a diagram needs diagramAlt' }),
 });
 
