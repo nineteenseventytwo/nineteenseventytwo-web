@@ -73,18 +73,22 @@ test('askOllama sends the schema at temperature 0 and parses the reply', async (
   await assert.rejects(askOllama({ base: 'http://gpu:11434', model: 'm', profile, event, fetchImpl: failing }), /HTTP 502/);
 });
 
-test('waitForOllama: true once /api/tags answers, false at the deadline', async () => {
+test('waitForOllama: up once /api/tags answers, else why not at the deadline', async () => {
   let calls = 0;
   const wakesUp = async (url) => {
     assert.equal(String(url), 'http://gpu:11434/api/tags');
     if (++calls < 3) throw new Error('ECONNREFUSED');
-    return { ok: true };
+    return { ok: true, status: 200 };
   };
-  assert.equal(await waitForOllama('http://gpu:11434', { waitMs: 1000, everyMs: 1, fetchImpl: wakesUp }), true);
+  assert.equal(await waitForOllama('http://gpu:11434', { waitMs: 1000, everyMs: 1, fetchImpl: wakesUp }), 'up');
   assert.equal(calls, 3);
 
   const never = async () => { throw new Error('EHOSTUNREACH'); };
-  assert.equal(await waitForOllama('http://gpu:11434', { waitMs: 20, everyMs: 5, fetchImpl: never }), false);
+  assert.equal(await waitForOllama('http://gpu:11434', { waitMs: 20, everyMs: 5, fetchImpl: never }), 'unreachable');
+
+  // The proxy is up but Ollama is not: waking cannot fix that, so say so.
+  const badGateway = async () => ({ ok: false, status: 502 });
+  assert.equal(await waitForOllama('http://gpu:11434', { waitMs: 20, everyMs: 5, fetchImpl: badGateway }), 'down');
 });
 
 test('magicPacket is 6 x FF then the MAC 16 times', () => {
