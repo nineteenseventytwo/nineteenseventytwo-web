@@ -29,7 +29,7 @@ import { pathToFileURL } from 'node:url';
 
 // Bump when the prompt or schema changes in a way that should re-ask about
 // every gig, not just new ones.
-export const PROMPT_VERSION = 1;
+export const PROMPT_VERSION = 2;
 export const EXIT_UNREACHABLE = 3;
 // The GPU host's proxy answered but Ollama behind it did not (HTTP 5xx): the
 // PC is up and no amount of waking will help. On 2026-12-07 this had been
@@ -79,14 +79,35 @@ export function systemPrompt(profile) {
     '  jazz group, tribute or parody band, or an open mic. False for DJ sets, club nights,',
     '  "indie disco" or "emo night" style nights where records are played, quizzes, comedy,',
     '  film, markets and workshops, whatever genre they name.',
-    '- vibe: 0-10, how much they would want to go. 9-10 a favourite or squarely their sound.',
-    '  6-8 clearly in their genres. 4-5 not their genre, but a chill band, or a local or',
-    '  up-and-coming act worth catching. 0-3 not for them.',
-    `- tags: any that apply, from: ${TAGS.join(', ')}. Use "local" and "up-and-coming" only when`,
-    '  the listing says so (a debut, a first headline show, a London band, a launch). Never guess.',
+    '- vibe: 0-10, how much they would want to go. Judge only from what the listing says.',
+    '  9-10: a favourite, or the listing names their exact sound (e.g. "shoegaze", "sax-led").',
+    '        Rare - most weeks only a handful of listings deserve it.',
+    '  6-8:  the listing clearly places the act in one of their genres or styles.',
+    '  4-5:  not their genre, but the listing describes a chill or atmospheric band, or says',
+    '        the act is local or new (a debut, first headline, launch show).',
+    '  1-3:  a live act the listing gives no reason to think they would like.',
+    '  0:    not for them at all, or not a live act.',
+    '  If the listing gives no genre or style and the act is not a favourite, vibe is at most 3:',
+    '  an unknown name with no description is not evidence of anything.',
+    `- tags: any that apply, from: ${TAGS.join(', ')}. "local" and "up-and-coming" only when the`,
+    '  listing itself says so - a London or local band, a debut, a first headline show, a launch.',
+    '  Being on at a small venue is not enough. "chill" only when the listing describes the music',
+    '  that way. "close to my favourites" only when the act resembles a named favourite.',
+    '  No tags is the usual answer.',
     '- why: one sentence of at most 20 words, to them, saying what the act is and why it fits or',
-    '  not. If you do not know the act, say so - judge from the listing alone and never invent',
-    '  facts about a band.',
+    '  not. Base it on the listing\'s own words. If the listing says too little, say so. Never',
+    '  invent facts about a band.',
+    '',
+    'Examples (listing -> answer):',
+    '- "Slowdive-style shoegaze from Leeds, with support" -> live_band true, vibe 9, tags [],',
+    '  why "Shoegaze in the Slowdive mould - squarely your sound."',
+    '- "Pale Hours + The Lantern Club", no description -> live_band true, vibe 2, tags [],',
+    '  why "Two bands with no description, so nothing to say they suit you."',
+    '- "Debut EP launch: dreamy, slow-burning indie from a Walthamstow four-piece" -> live_band',
+    '  true, vibe 5, tags ["local", "up-and-coming", "chill"], why "A local band\'s debut',
+    '  launch, dreamy and slow - worth catching early."',
+    '- "Indie Disco: Britpop and indie anthems till 3am" -> live_band false, vibe 0, tags [],',
+    '  why "A club night of records, not a band."',
   ].join('\n');
 }
 
