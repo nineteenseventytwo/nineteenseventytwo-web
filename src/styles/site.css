@@ -367,6 +367,108 @@ pre {
   color: #000080;
 }
 
+/* The week sections: a bevelled <table> per week, as every 1998 gig guide
+   had - navy header, a coloured bar per day, rows that alternate. */
+.gigweek {
+  margin: 1rem 0 1.5rem;
+}
+
+.gigweek__title {
+  margin: 0;
+  padding: 0.3rem 0.5rem;
+  background: #000080;
+  color: var(--gold);
+  font-family: var(--fun-font);
+  letter-spacing: 0.05em;
+  text-align: center;
+  border: 3px solid;
+  border-color: var(--hi) var(--shadow) var(--shadow) var(--hi);
+}
+
+.gigweek__range {
+  margin: 0.2rem 0 0.4rem;
+  font-size: 0.85rem;
+  font-style: italic;
+  text-align: center;
+}
+
+.gigweek__empty {
+  font-style: italic;
+}
+
+.gigtable {
+  width: 100%;
+  border-collapse: separate;
+  border-spacing: 2px;
+  border: 3px solid;
+  border-color: var(--shadow) var(--hi) var(--hi) var(--shadow);
+  background: var(--lo);
+}
+
+.gigtable th,
+.gigtable td {
+  padding: 0.3rem 0.4rem;
+  vertical-align: top;
+  text-align: left;
+}
+
+.gigtable thead th {
+  background: #000080;
+  color: var(--hi);
+  font-family: var(--fun-font);
+}
+
+.gigtable__day th {
+  background: #008080;
+  color: var(--hi);
+  font-family: var(--fun-font);
+  font-size: 0.95rem;
+}
+
+.gigtable__row td {
+  background: #e0e0e0;
+}
+
+.gigtable__row:nth-child(even) td {
+  background: #ffffff;
+}
+
+.gigtable__row--pick td {
+  background: #ffffcc;
+}
+
+.gigtable__venue {
+  width: 9rem;
+  font-family: var(--mono-font);
+  font-size: 0.85rem;
+}
+
+.gigtable .gig__title {
+  font-weight: bold;
+}
+
+.gigtable__row--pick .gig__title {
+  color: #800080;
+}
+
+.hot {
+  display: inline-block;
+  padding: 0 0.3rem;
+  background: #ff0000;
+  color: var(--gold);
+  font-family: var(--fun-font);
+  font-size: 0.7rem;
+  font-weight: bold;
+  border: 2px solid;
+  border-color: var(--gold) #800000 #800000 var(--gold);
+}
+
+@media (max-width: 30rem) {
+  .gigtable__venue {
+    width: 6rem;
+  }
+}
+
 /* Phones: the date goes above the title rather than beside it. */
 @media (max-width: 30rem) {
   .gig {

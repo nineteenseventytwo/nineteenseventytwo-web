@@ -4,7 +4,7 @@
 // links are http(s) only - the data comes from scraped venue pages, so none
 // of it is ever treated as HTML. No inline styles (CSP): classes only.
 
-import { choosePicks, judge, PICK_VIBE } from './picks.js';
+import { judge, PICK_VIBE, weekSections } from './picks.js';
 
 const STALE_DAYS = 9; // weekly job, plus a little slack
 
@@ -31,6 +31,18 @@ function fmtDate(ymd) {
   return new Date(`${ymd}T12:00:00Z`).toLocaleDateString('en-GB', {
     weekday: 'short', day: 'numeric', month: 'short', timeZone: 'UTC',
   });
+}
+
+function fmtDay(ymd) {
+  return new Date(`${ymd}T12:00:00Z`).toLocaleDateString('en-GB', {
+    weekday: 'long', day: 'numeric', month: 'long', timeZone: 'UTC',
+  });
+}
+
+function fmtRange(from, to) {
+  const opts = { day: 'numeric', month: 'short', timeZone: 'UTC' };
+  const f = (d) => new Date(`${d}T12:00:00Z`).toLocaleDateString('en-GB', opts);
+  return `${f(from)} - ${f(to)}`;
 }
 
 function daysAgo(iso) {
@@ -71,6 +83,65 @@ function gigItem(e, { detailed, showVenue = true }) {
   return li;
 }
 
+function titleNode(e) {
+  const href = e.url && safeUrl(e.url);
+  if (!href) return el('span', 'gig__title', e.title);
+  const a = el('a', 'gig__title', e.title);
+  a.href = href;
+  a.rel = 'noopener';
+  return a;
+}
+
+// One row per gig under a header row per day: "what's on Thursday?" is read
+// straight down the page. Picks get the badge; the rest are each venue's best.
+function weekTable(gigs) {
+  const table = el('table', 'gigtable');
+  const head = el('thead');
+  const hr = el('tr');
+  hr.append(el('th', 'gigtable__venue', 'Where'), el('th', null, 'Who'));
+  head.append(hr);
+  table.append(head);
+  const body = el('tbody');
+  let day = null;
+  for (const e of gigs) {
+    if (e.date !== day) {
+      day = e.date;
+      const dr = el('tr', 'gigtable__day');
+      const th = el('th', null, fmtDay(day));
+      th.colSpan = 2;
+      th.scope = 'colgroup';
+      dr.append(th);
+      body.append(dr);
+    }
+    const tr = el('tr', e.pick ? 'gigtable__row gigtable__row--pick' : 'gigtable__row');
+    tr.append(el('td', 'gigtable__venue', e.venue + (e.time ? ` ${e.time}` : '')));
+    const who = el('td');
+    if (e.pick) who.append(el('span', 'hot blink', 'HOT PICK!'), ' ');
+    who.append(titleNode(e));
+    const tags = e.judged?.tags ?? [];
+    const favs = (e.reasons ?? []).filter((r) => r.startsWith('favourite'));
+    if (favs.length || tags.length) {
+      const chips = el('span', 'gig__chips');
+      for (const r of favs) chips.append(el('span', 'chip chip--fav', r.replace(/^favourite: /, '★ ')));
+      for (const t of tags) chips.append(el('span', 'chip chip--tag', t));
+      who.append(chips);
+    }
+    if (e.judged?.why) who.append(el('p', 'gig__why', e.judged.why));
+    tr.append(who);
+    body.append(tr);
+  }
+  table.append(body);
+  return table;
+}
+
+function section(title, { from, to, gigs }, blurb, empty) {
+  const box = el('section', 'gigweek');
+  const h = el('h3', 'gigweek__title', `★ ${title} ★`);
+  box.append(h, el('p', 'gigweek__range', `${fmtRange(from, to)} · ${blurb}`));
+  box.append(gigs.length ? weekTable(gigs) : el('p', 'gigweek__empty', empty));
+  return box;
+}
+
 function render([data, verdictFile]) {
   const age = daysAgo(data.generated_at);
   const updated = new Date(data.generated_at).toLocaleDateString('en-GB', { weekday: 'long', day: 'numeric', month: 'short' });
@@ -100,19 +171,14 @@ function render([data, verdictFile]) {
         ? ` Picked by ${verdictFile.model}; ${events.length - judgedCount} newer listings by keyword until it catches up.`
         : ' Picked by keyword this week - the model has not judged this list.';
 
-  const { picks, noteworthy } = choosePicks(events, verdicts);
-  if (picks.length) {
-    root.append(el('h3', null, 'Picks'));
-    const ul = el('ul', 'gigs');
-    for (const e of picks) ul.append(gigItem(e, { detailed: true }));
-    root.append(ul);
-  }
-  if (noteworthy.length) {
-    root.append(el('h3', null, 'Noteworthy'));
-    root.append(el('p', 'gigs__more', 'The closest live act at each venue that did not make Picks.'));
-    const ul = el('ul', 'gigs');
-    for (const { event } of noteworthy) ul.append(gigItem(event, { detailed: true }));
-    root.append(ul);
+  const weeks = weekSections(events, verdicts);
+  root.append(
+    section('This week', weeks.thisWeek, 'my picks, plus the best of every venue', 'Nothing live left this week.'),
+    section('Next week', weeks.nextWeek, 'my picks, plus the best of every venue', 'Nothing live listed yet.'),
+    section('Upcoming', weeks.upcoming, 'picks to look out for', 'No picks yet - venues are still announcing.'),
+  );
+  if (weeks.quiet.length) {
+    root.append(el('p', 'gigs__more', `Nothing live this week or next at: ${weeks.quiet.join(', ')}.`));
   }
 
   const details = el('details', 'gigs__all');

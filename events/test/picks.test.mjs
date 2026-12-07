@@ -1,6 +1,6 @@
 import { test } from 'node:test';
 import assert from 'node:assert/strict';
-import { choosePicks, judge } from '../../public/js/picks.js';
+import { addDays, judge, londonToday, mondayOf, weekSections } from '../../public/js/picks.js';
 
 let n = 0;
 const ev = (venue, score, date, reasons = ['saxophone'], extra = {}) => ({
@@ -8,93 +8,122 @@ const ev = (venue, score, date, reasons = ['saxophone'], extra = {}) => ({
 });
 const verdict = (live_band, vibe, why = '') => ({ hash: 'x', live_band, vibe, tags: [], why });
 
-// ---- rules only (no verdicts.json) ----
+// A Wednesday. This week is Mon 7 - Sun 13 Dec, next week 14-20, upcoming 21 Dec - 3 Jan.
+const today = '2026-12-09';
+const titles = (s) => s.gigs.map((e) => e.title);
+const picks = (s) => s.gigs.filter((e) => e.pick).map((e) => e.title);
 
-test('rules: at most 2 per venue; noteworthy is the best of the rest, one per venue', () => {
-  const events = [
-    ev('Vortex', 3, '2026-10-21'), ev('Vortex', 3, '2026-10-22'), ev('Vortex', 3, '2026-10-23'),
-    ev('Vortex', 2, '2026-10-20'), ev('Oslo', 2, '2026-10-25'), ev('EartH', 0, '2026-10-26'),
-  ];
-  const { picks, noteworthy } = choosePicks(events);
-  // score 3 -> vibe 6 picks; score 2 -> vibe 4 does not
-  assert.deepEqual(picks.map((e) => e.title), ['Vortex 2026-10-21', 'Vortex 2026-10-22']);
-  assert.deepEqual(noteworthy.map((g) => [g.venue, g.event.title]), [
-    ['Oslo', 'Oslo 2026-10-25'],
-    ['Vortex', 'Vortex 2026-10-23'],
-  ]);
-  // an unscored gig is neither: the rules cannot say it is close to anything
-  assert.ok(!noteworthy.some((g) => g.venue === 'EartH'));
+// ---- calendar ----
+
+test('weeks run Monday to Sunday', () => {
+  assert.equal(mondayOf('2026-12-09'), '2026-12-07'); // Wed
+  assert.equal(mondayOf('2026-12-07'), '2026-12-07'); // Mon
+  assert.equal(mondayOf('2026-12-13'), '2026-12-07'); // Sun belongs to the week before it
+  assert.equal(addDays('2026-12-28', 7), '2027-01-04');
+  // 23:30 UTC on 31 Oct is still 31 Oct in London (GMT) ...
+  assert.equal(londonToday(new Date('2026-10-31T23:30:00Z')), '2026-10-31');
+  // ... and 23:30 UTC in July is already tomorrow there (BST).
+  assert.equal(londonToday(new Date('2026-07-10T23:30:00Z')), '2026-07-11');
 });
 
-test('never more than 10 picks', () => {
-  const events = Array.from({ length: 30 }, (_, i) => ev(`Venue ${i}`, 3, `2026-11-${String((i % 28) + 1).padStart(2, '0')}`));
-  const { picks, noteworthy } = choosePicks(events);
-  assert.equal(picks.length, 10);
-  assert.equal(noteworthy.length, 20);
+test('three windows: the rest of this week, next week, the two weeks after', () => {
+  const s = weekSections([], null, { today });
+  assert.deepEqual([s.thisWeek.from, s.thisWeek.to], ['2026-12-09', '2026-12-13']);
+  assert.deepEqual([s.nextWeek.from, s.nextWeek.to], ['2026-12-14', '2026-12-20']);
+  assert.deepEqual([s.upcoming.from, s.upcoming.to], ['2026-12-21', '2027-01-03']);
 });
 
-test('favourites lead and sit outside the per-venue cap', () => {
+test('each gig lands in its week, in date order; past days and far-off gigs are left out', () => {
   const events = [
-    ev('EartH', 3, '2026-10-21'), ev('EartH', 3, '2026-10-22'), ev('EartH', 3, '2026-10-23'),
-    ev('EartH', 10, '2026-11-01', ['favourite: Anamanaguchi']),
-    ev('EartH', 10, '2026-11-02', ['favourite: The Darkness']),
+    ev('Oslo', 3, '2026-12-12'), ev('Oslo', 3, '2026-12-10'),
+    ev('EartH', 3, '2026-12-08'), // Tuesday - already gone
+    ev('EartH', 3, '2026-12-15'),
+    ev('Vortex', 3, '2026-12-28'),
+    ev('Vortex', 3, '2027-01-04'), // past the upcoming window
   ];
-  const { picks, noteworthy } = choosePicks(events);
-  assert.deepEqual(picks.map((e) => e.date), ['2026-11-01', '2026-11-02', '2026-10-21', '2026-10-22']);
-  assert.deepEqual(noteworthy.map((g) => g.event.date), ['2026-10-23']);
+  const s = weekSections(events, null, { today });
+  assert.deepEqual(titles(s.thisWeek), ['Oslo 2026-12-10', 'Oslo 2026-12-12']);
+  assert.deepEqual(titles(s.nextWeek), ['EartH 2026-12-15']);
+  assert.deepEqual(titles(s.upcoming), ['Vortex 2026-12-28']);
 });
 
-test('rules: DJ nights are neither Picks nor Noteworthy, however well they score', () => {
+// ---- picks and venue cover ----
+
+test('weekly sections: picks capped per venue, then every other venue at least once', () => {
   const events = [
-    ev('Shacklewell', 10, '2026-10-31', ['favourite: Boy Harsher'], { format: 'dj' }),
-    ev('Paper Dress', 3, '2026-11-13', ['hardcore & punk'], { format: 'dj' }),
-    ev('EartH', 3, '2026-11-13', ['hardcore & punk'], { format: 'band' }),
-    ev('Oslo', 3, '2026-11-01'), // no format (older events.json): a band
+    ev('Vortex', 3, '2026-12-10'), ev('Vortex', 3, '2026-12-11'), ev('Vortex', 3, '2026-12-12'),
+    ev('Oslo', 1, '2026-12-13'), ev('Oslo', 0, '2026-12-09'),
+    ev('EartH', 0, '2026-12-11', []), // nothing the rules can say about it - still shown
   ];
-  const { picks, noteworthy } = choosePicks(events);
-  assert.deepEqual(picks.map((e) => e.venue), ['Oslo', 'EartH']);
-  assert.deepEqual(noteworthy, []);
+  const s = weekSections(events, null, { today });
+  // score 3 -> vibe 6 picks, two at most from Vortex
+  assert.deepEqual(picks(s.thisWeek), ['Vortex 2026-12-10', 'Vortex 2026-12-11']);
+  // Oslo's better act and EartH's only one cover their venues; all in date order
+  assert.deepEqual(titles(s.thisWeek), ['Vortex 2026-12-10', 'Vortex 2026-12-11', 'EartH 2026-12-11', 'Oslo 2026-12-13']);
+  assert.deepEqual(s.quiet, []);
+});
+
+test('upcoming: picks only, no venue cover', () => {
+  const events = [ev('Vortex', 3, '2026-12-22'), ev('Oslo', 1, '2026-12-23')];
+  const s = weekSections(events, null, { today });
+  assert.deepEqual(titles(s.upcoming), ['Vortex 2026-12-22']);
+});
+
+test('favourites always make it and sit outside the per-venue cap', () => {
+  const events = [
+    ev('EartH', 3, '2026-12-10'), ev('EartH', 3, '2026-12-11'), ev('EartH', 3, '2026-12-12'),
+    ev('EartH', 10, '2026-12-13', ['favourite: Anamanaguchi']),
+  ];
+  const s = weekSections(events, null, { today });
+  assert.deepEqual(picks(s.thisWeek), ['EartH 2026-12-10', 'EartH 2026-12-11', 'EartH 2026-12-13']);
+});
+
+test('DJ nights never appear, and a venue with nothing live is listed as quiet', () => {
+  const events = [
+    ev('Shacklewell', 10, '2026-12-10', ['favourite: Boy Harsher'], { format: 'dj' }),
+    ev('EartH', 3, '2026-12-10', ['hardcore & punk'], { format: 'band' }),
+    ev('Oslo', 3, '2026-12-11'), // no format (older events.json): a band
+  ];
+  const s = weekSections(events, null, { today });
+  assert.deepEqual(titles(s.thisWeek), ['EartH 2026-12-10', 'Oslo 2026-12-11']);
+  assert.deepEqual(s.quiet, ['Shacklewell']);
 });
 
 // ---- with verdicts ----
 
-test('verdicts: a club night the rules called a band never makes Picks', () => {
-  const dyc = ev('Oslo', 4, '2026-12-05', ['hardcore & punk'], { title: 'Dance Yourself Clean', format: 'band' });
-  const band = ev('Oslo', 0, '2026-12-06', [], { title: 'Some Shoegaze Band' });
+test('verdicts: a club night the rules called a band never appears', () => {
+  const dyc = ev('Oslo', 4, '2026-12-12', ['hardcore & punk'], { title: 'Dance Yourself Clean', format: 'band' });
+  const band = ev('Oslo', 0, '2026-12-13', [], { title: 'Some Shoegaze Band' });
   const verdicts = { [dyc.id]: verdict(false, 7, 'An indie club night - records, not a band.'), [band.id]: verdict(true, 8) };
-  const { picks, noteworthy } = choosePicks([dyc, band], verdicts);
-  assert.deepEqual(picks.map((e) => e.title), ['Some Shoegaze Band']);
-  assert.deepEqual(noteworthy, []);
+  const s = weekSections([dyc, band], verdicts, { today });
+  assert.deepEqual(titles(s.thisWeek), ['Some Shoegaze Band']);
 });
 
-test('verdicts: noteworthy is each venue\'s closest live act outside Picks, even outside my genres', () => {
+test('verdicts: a venue with no pick shows its closest act, even one the model knows little about', () => {
   const events = [
-    ev('Cafe OTO', 0, '2026-12-01', [], { title: 'Free improv trio' }),
-    ev('Cafe OTO', 0, '2026-12-02', [], { title: 'Ambient duo, debut' }),
-    ev('Blondies', 0, '2026-12-03', [], { title: 'Local indie four-piece' }),
-    ev('Blondies', 0, '2026-12-04', [], { title: 'Not for me at all' }),
+    ev('Cafe OTO', 0, '2026-12-10', [], { title: 'Free improv trio' }),
+    ev('Cafe OTO', 0, '2026-12-11', [], { title: 'Ambient duo, debut' }),
+    ev('Blondies', 0, '2026-12-12', [], { title: 'Unknown band, no description' }),
   ];
   const verdicts = {
     [events[0].id]: verdict(true, 2),
     [events[1].id]: verdict(true, 5, 'Chill, and their first London show.'),
-    [events[2].id]: verdict(true, 4),
-    [events[3].id]: verdict(true, 0),
+    [events[2].id]: verdict(true, 0, 'Nothing in the listing to go on.'),
   };
-  const { picks, noteworthy } = choosePicks(events, verdicts);
-  assert.deepEqual(picks, []);
-  assert.deepEqual(noteworthy.map((g) => [g.venue, g.event.title, g.event.judged.why]), [
-    ['Blondies', 'Local indie four-piece', ''],
-    ['Cafe OTO', 'Ambient duo, debut', 'Chill, and their first London show.'],
+  const s = weekSections(events, verdicts, { today });
+  assert.deepEqual(s.thisWeek.gigs.map((e) => [e.title, e.pick, e.judged.why]), [
+    ['Ambient duo, debut', false, 'Chill, and their first London show.'],
+    ['Unknown band, no description', false, 'Nothing in the listing to go on.'],
   ]);
 });
 
-test('verdicts: a gig with no verdict yet falls back to the rules, ranked below top model marks', () => {
+test('verdicts: a gig with no verdict yet falls back to the rules', () => {
   const judged = ev('EartH', 0, '2026-12-10', [], { title: 'Judged 9' });
-  const fresh = ev('EartH', 6, '2026-12-01', ['goth', 'metal'], { title: 'New listing, keyword hit' });
-  const { picks } = choosePicks([judged, fresh], { [judged.id]: verdict(true, 9) });
-  assert.deepEqual(picks.map((e) => [e.title, e.judged.by]), [
-    ['Judged 9', 'llama'],
-    ['New listing, keyword hit', 'rules'], // 6 * 2 capped at 8
+  const fresh = ev('Oslo', 6, '2026-12-11', ['goth', 'metal'], { title: 'New listing, keyword hit' });
+  const s = weekSections([judged, fresh], { [judged.id]: verdict(true, 9) }, { today });
+  assert.deepEqual(s.thisWeek.gigs.map((e) => [e.title, e.judged.by, e.pick]), [
+    ['Judged 9', 'llama', true],
+    ['New listing, keyword hit', 'rules', true], // 6 * 2 capped at 8
   ]);
 });
 
