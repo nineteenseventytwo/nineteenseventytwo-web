@@ -31,6 +31,12 @@ import { pathToFileURL } from 'node:url';
 // every gig, not just new ones.
 export const PROMPT_VERSION = 1;
 export const EXIT_UNREACHABLE = 3;
+// The GPU host's proxy answered but Ollama behind it did not (HTTP 5xx): the
+// PC is up and no amount of waking will help. On 2026-12-07 this had been
+// the state for seven weeks - the NVIDIA module was missing for the running
+// kernel, so the ollama container could not start - and "unreachable" was
+// the wrong thing to say about it.
+export const EXIT_OLLAMA_DOWN = 4;
 
 export const TAGS = ['chill', 'local', 'up-and-coming', 'close to my favourites'];
 
@@ -167,17 +173,24 @@ export async function wake(mac, broadcast) {
   }
 }
 
-/** True once Ollama answers /api/tags (one of the three paths the GPU host's proxy admits). */
+/**
+ * Wait for Ollama to answer /api/tags (one of the three paths the GPU host's
+ * proxy admits). Resolves 'up', or at the deadline 'down' if the last answer
+ * was the proxy's 5xx (PC up, Ollama not), else 'unreachable'.
+ */
 export async function waitForOllama(base, { waitMs, fetchImpl = fetch, everyMs = 5000 }) {
   const until = Date.now() + waitMs;
+  let last = 'unreachable';
   for (;;) {
     try {
       const res = await fetchImpl(new URL('/api/tags', base), { signal: AbortSignal.timeout(everyMs) });
-      if (res.ok) return true;
+      if (res.ok) return 'up';
+      last = res.status >= 500 ? 'down' : 'unreachable';
     } catch {
       // asleep, booting, or in Windows - keep trying until the deadline
+      last = 'unreachable';
     }
-    if (Date.now() >= until) return false;
+    if (Date.now() >= until) return last;
     await new Promise((r) => setTimeout(r, everyMs));
   }
 }
@@ -228,7 +241,15 @@ async function main() {
     if (mac) {
       await wake(mac, broadcast).catch((e) => console.error(`wake-on-LAN failed to send: ${e.message}`));
     }
-    if (!(await waitForOllama(base, { waitMs }))) {
+    const state = await waitForOllama(base, { waitMs });
+    if (state === 'down') {
+      console.error(
+        `GPU host up, Ollama down: ${base} answered with a server error for ${waitMs / 1000}s.` +
+          ' Waking will not help - on the PC, check `docker ps -a` and `nvidia-smi`.',
+      );
+      process.exit(EXIT_OLLAMA_DOWN);
+    }
+    if (state !== 'up') {
       console.error(
         `GPU host unreachable: ${base} did not answer within ${waitMs / 1000}s` +
           `${mac ? ' of a wake-on-LAN packet' : ''}. Is the PC booted into Linux?`,
