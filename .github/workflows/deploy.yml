@@ -65,15 +65,18 @@ jobs:
         run: >-
           aws s3 sync dist/_astro "s3://${SITE_BUCKET}/_astro"
           --cache-control "public,max-age=31536000,immutable"
-      # events.json and counter.json are not part of the build - the gigs and
-      # visitors workflows write them straight to the bucket. Excluded here,
-      # or every site deploy would --delete them: an empty Gigs page until
-      # Monday, and a visitor count reset to zero for good.
+      # events.json, verdicts.json and counter.json are not part of the build -
+      # the gigs workflow, the gig judge (platform ADR-0023) and the visitors
+      # workflow write them straight to the bucket. Excluded here, or every
+      # site deploy would --delete them: an empty Gigs page until Monday,
+      # keyword picks until the judge next runs, and a visitor count reset to
+      # zero for good.
       - name: Sync pages
         run: >-
           aws s3 sync dist "s3://${SITE_BUCKET}" --delete
           --exclude "_astro/*"
           --exclude "events.json"
+          --exclude "verdicts.json"
           --exclude "counter.json"
           --cache-control "public,max-age=0,must-revalidate"
 
