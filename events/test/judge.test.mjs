@@ -55,7 +55,7 @@ test('plan keeps a verdict only for an unchanged listing under the same profile'
   assert.equal(plan([event], null, pHash).ask.length, 1);
 });
 
-test('askOllama sends the schema at temperature 0 and parses the reply', async () => {
+test('askOllama sends the schema at temperature 0.6 and parses the reply', async () => {
   let sent;
   const fetchImpl = async (url, init) => {
     sent = { url: String(url), body: JSON.parse(init.body) };
@@ -65,7 +65,7 @@ test('askOllama sends the schema at temperature 0 and parses the reply', async (
   assert.deepEqual(v, { live_band: false, vibe: 2, tags: [], why: 'A club night.' });
   assert.equal(sent.url, 'http://gpu:11434/api/chat');
   assert.deepEqual(sent.body.format, VERDICT_SCHEMA);
-  assert.equal(sent.body.options.temperature, 0);
+  assert.equal(sent.body.options.temperature, 0.6);
   assert.equal(sent.body.stream, false);
   assert.deepEqual(sent.body.messages.map((m) => m.role), ['system', 'user']);
 
