@@ -31,7 +31,7 @@ import { DEFAULT_USER_AGENT, enrich, isThin } from './enrich.mjs';
 
 // Bump when the prompt or schema changes in a way that should re-ask about
 // every gig, not just new ones.
-export const PROMPT_VERSION = 4;
+export const PROMPT_VERSION = 5;
 export const EXIT_UNREACHABLE = 3;
 // The GPU host's proxy answered but Ollama behind it did not (HTTP 5xx): the
 // PC is up and no amount of waking will help. On 2026-12-07 this had been
@@ -116,7 +116,7 @@ export function systemPrompt(profile) {
     'Examples of scoring (the why is yours to write):',
     '- "Slowdive-style shoegaze from Leeds, with support" -> live_band true, vibe 9, tags [].',
     '- "Pale Hours + The Lantern Club", no description -> live_band true, vibe 2, tags [].',
-    '- "Debut EP launch: dreamy, slow-burning indie from a Walthamstow four-piece" -> live_band',
+    '- "Debut EP launch: dreamy, slow-burning indie from a local four-piece" -> live_band',
     '  true, vibe 5, tags ["local", "up-and-coming", "chill"].',
     '- "Indie Disco: Britpop and indie anthems till 3am" -> live_band false, vibe 0, tags [].',
   ].join('\n');
