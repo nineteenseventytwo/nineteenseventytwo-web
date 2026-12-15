@@ -27,10 +27,11 @@ import { createHash } from 'node:crypto';
 import { createSocket } from 'node:dgram';
 import { pathToFileURL } from 'node:url';
 import { putObject, webIdentityCredentials } from './s3put.mjs';
+import { DEFAULT_USER_AGENT, enrich, isThin } from './enrich.mjs';
 
 // Bump when the prompt or schema changes in a way that should re-ask about
 // every gig, not just new ones.
-export const PROMPT_VERSION = 3;
+export const PROMPT_VERSION = 4;
 export const EXIT_UNREACHABLE = 3;
 // The GPU host's proxy answered but Ollama behind it did not (HTTP 5xx): the
 // PC is up and no amount of waking will help. On 2026-12-07 this had been
@@ -88,8 +89,10 @@ export function systemPrompt(profile) {
     '        the act is local or new (a debut, first headline, launch show).',
     '  1-3:  a live act the listing gives no reason to think they would like.',
     '  0:    not for them at all, or not a live act.',
-    '  If the listing gives no genre or style and the act is not a favourite, vibe is at most 3:',
-    '  an unknown name with no description is not evidence of anything.',
+    '  If neither the listing nor the found-online notes give a genre or style, and the act is',
+    '  not a favourite, vibe is at most 3: an unknown name alone is not evidence of anything.',
+    '  Found-online notes are evidence of genre and origin (so they can earn "local"), but if',
+    '  they clash with the listing, trust the listing - they may be about someone else.',
     `- tags: any that apply, from: ${TAGS.join(', ')}. "local" and "up-and-coming" only when the`,
     '  listing itself says so - a London or local band, a debut, a first headline show, a launch.',
     '  Being on at a small venue is not enough. "chill" only when the listing describes the music',
@@ -101,8 +104,13 @@ export function systemPrompt(profile) {
     '  When the listing says little, stay cheerful and never apologetic: joke about the band',
     '  name, the night, or taking a chance on something new. Never write "no reason", "no',
     '  information", "just a guess", "sorry" or "not for you".',
-    '  Facts: only what the listing says. Do not compare the act to other artists, name a',
-    '  place it does not name, or call an act a favourite unless it is in their favourites.',
+    '  When nothing matches at all, an off-the-wall non-review is welcome: a deadpan,',
+    '  obviously made-up story or omen sparked by the name - a relative, a pet, a dream, a',
+    '  prophecy, a childhood memory - so absurd nobody could take it as fact. It is a joke',
+    '  about the name, never a claim about the band. Invent a new one every time.',
+    '  Facts about the act: only what the listing or the found-online notes say. Do not',
+    '  compare the act to other artists, name a place they do not name, or call an act a',
+    '  favourite unless it is in their favourites.',
     '  Make each line your own - fresh wording every time, no stock phrases.',
     '',
     'Examples of scoring (the why is yours to write):',
@@ -114,13 +122,14 @@ export function systemPrompt(profile) {
   ].join('\n');
 }
 
-export function listingPrompt(e) {
+export function listingPrompt(e, notes = '') {
   return [
     `Title: ${e.title}`,
     `Venue: ${e.venue || 'unknown'}`,
     `Date: ${e.date}${e.time ? ` ${e.time}` : ''}`,
     `Lineup: ${(e.lineup ?? []).join(', ') || 'not listed'}`,
     `Description: ${e.description || 'none'}`,
+    ...(notes ? ['', 'Found online about the acts (could be a different act with the same name):', notes] : []),
   ].join('\n');
 }
 
@@ -138,7 +147,7 @@ export function normalizeVerdict(raw) {
   };
 }
 
-export async function askOllama({ base, model, profile, event, fetchImpl = fetch, timeoutMs = 120_000 }) {
+export async function askOllama({ base, model, profile, event, notes = '', fetchImpl = fetch, timeoutMs = 120_000 }) {
   const res = await fetchImpl(new URL('/api/chat', base), {
     method: 'POST',
     headers: { 'content-type': 'application/json' },
@@ -152,7 +161,7 @@ export async function askOllama({ base, model, profile, event, fetchImpl = fetch
       options: { temperature: 0.6 },
       messages: [
         { role: 'system', content: systemPrompt(profile) },
-        { role: 'user', content: listingPrompt(event) },
+        { role: 'user', content: listingPrompt(event, notes) },
       ],
     }),
     signal: AbortSignal.timeout(timeoutMs),
@@ -253,6 +262,8 @@ async function main() {
   // s3://bucket/key. Prod only (gigs-prod, whose role can write this one
   // object); dev and hand runs leave it unset and only write --out.
   const upload = arg('upload', process.env.UPLOAD_TO);
+  // MusicBrainz and Wikipedia both ask API clients to identify themselves.
+  const userAgent = process.env.ENRICH_USER_AGENT ?? DEFAULT_USER_AGENT;
   if (!eventsSrc || !out || !base) {
     console.error('usage: judge.mjs --events <url|file> --out <file> --ollama <url> [--previous <url|file>]');
     process.exit(1);
@@ -287,11 +298,16 @@ async function main() {
       process.exit(EXIT_UNREACHABLE);
     }
     let failed = 0;
+    let enriched = 0;
     for (const [i, { event, hash }] of ask.entries()) {
+      // Thin listings first get what MusicBrainz and Wikipedia know. Never
+      // fatal: no notes is the same as before enrichment existed.
+      const notes = isThin(event) ? await enrich(event, { userAgent }).catch(() => '') : '';
+      if (notes) enriched += 1;
       let v = null;
       for (let attempt = 1; attempt <= 2 && !v; attempt++) {
         try {
-          v = await askOllama({ base, model, profile, event });
+          v = await askOllama({ base, model, profile, event, notes });
         } catch (e) {
           if (attempt === 2) console.error(`  ${event.title}: ${e.message}`);
         }
@@ -300,7 +316,7 @@ async function main() {
       else failed += 1;
       if ((i + 1) % 25 === 0) console.log(`  ${i + 1}/${ask.length}`);
     }
-    console.log(`asked ${ask.length}, ${failed} left to the rules`);
+    console.log(`asked ${ask.length} (${enriched} with notes from the web), ${failed} left to the rules`);
     if (failed === ask.length) {
       console.error('every judgement failed - not writing');
       process.exit(1);
