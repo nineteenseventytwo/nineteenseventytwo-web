@@ -17,6 +17,7 @@ on:
     paths:
       - events/src/judge.mjs
       - events/src/s3put.mjs
+      - events/src/enrich.mjs
       - events/Dockerfile
       - events/judge-version.txt
       - .github/workflows/judge-image.yml
@@ -24,6 +25,7 @@ on:
     paths:
       - events/src/judge.mjs
       - events/src/s3put.mjs
+      - events/src/enrich.mjs
       - events/Dockerfile
       - events/judge-version.txt
       - .github/workflows/judge-image.yml
