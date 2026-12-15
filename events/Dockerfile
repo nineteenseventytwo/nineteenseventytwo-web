@@ -24,7 +24,7 @@ RUN rm -rf /usr/local/lib/node_modules/npm /usr/local/bin/npm /usr/local/bin/npx
 RUN useradd --uid 10001 --no-create-home --shell /usr/sbin/nologin judge
 
 WORKDIR /app
-COPY src/judge.mjs ./judge.mjs
+COPY src/judge.mjs src/s3put.mjs ./
 USER 10001
 
 ENTRYPOINT ["node", "/app/judge.mjs"]

@@ -26,10 +26,11 @@ import { readFile, writeFile } from 'node:fs/promises';
 import { createHash } from 'node:crypto';
 import { createSocket } from 'node:dgram';
 import { pathToFileURL } from 'node:url';
+import { putObject, webIdentityCredentials } from './s3put.mjs';
 
 // Bump when the prompt or schema changes in a way that should re-ask about
 // every gig, not just new ones.
-export const PROMPT_VERSION = 2;
+export const PROMPT_VERSION = 3;
 export const EXIT_UNREACHABLE = 3;
 // The GPU host's proxy answered but Ollama behind it did not (HTTP 5xx): the
 // PC is up and no amount of waking will help. On 2026-12-07 this had been
@@ -94,20 +95,22 @@ export function systemPrompt(profile) {
     '  Being on at a small venue is not enough. "chill" only when the listing describes the music',
     '  that way. "close to my favourites" only when the act resembles a named favourite.',
     '  No tags is the usual answer.',
-    '- why: one sentence of at most 20 words, to them, saying what the act is and why it fits or',
-    '  not. Base it on the listing\'s own words. If the listing says too little, say so. Never',
-    '  invent facts about a band.',
+    '- why: a short, excited one-liner for their gig page, at most 15 words. Write like a mate',
+    '  texting them, not a reviewer: loud, playful, a bit silly, exclamation marks welcome.',
+    '  When it matches, shout about the thing in the listing they love, in your own words.',
+    '  When the listing says little, stay cheerful and never apologetic: joke about the band',
+    '  name, the night, or taking a chance on something new. Never write "no reason", "no',
+    '  information", "just a guess", "sorry" or "not for you".',
+    '  Facts: only what the listing says. Do not compare the act to other artists, name a',
+    '  place it does not name, or call an act a favourite unless it is in their favourites.',
+    '  Make each line your own - fresh wording every time, no stock phrases.',
     '',
-    'Examples (listing -> answer):',
-    '- "Slowdive-style shoegaze from Leeds, with support" -> live_band true, vibe 9, tags [],',
-    '  why "Shoegaze in the Slowdive mould - squarely your sound."',
-    '- "Pale Hours + The Lantern Club", no description -> live_band true, vibe 2, tags [],',
-    '  why "Two bands with no description, so nothing to say they suit you."',
+    'Examples of scoring (the why is yours to write):',
+    '- "Slowdive-style shoegaze from Leeds, with support" -> live_band true, vibe 9, tags [].',
+    '- "Pale Hours + The Lantern Club", no description -> live_band true, vibe 2, tags [].',
     '- "Debut EP launch: dreamy, slow-burning indie from a Walthamstow four-piece" -> live_band',
-    '  true, vibe 5, tags ["local", "up-and-coming", "chill"], why "A local band\'s debut',
-    '  launch, dreamy and slow - worth catching early."',
-    '- "Indie Disco: Britpop and indie anthems till 3am" -> live_band false, vibe 0, tags [],',
-    '  why "A club night of records, not a band."',
+    '  true, vibe 5, tags ["local", "up-and-coming", "chill"].',
+    '- "Indie Disco: Britpop and indie anthems till 3am" -> live_band false, vibe 0, tags [].',
   ].join('\n');
 }
 
@@ -131,7 +134,7 @@ export function normalizeVerdict(raw) {
     live_band: v.live_band,
     vibe: Math.min(10, Math.max(0, vibe)),
     tags: [...new Set((Array.isArray(v.tags) ? v.tags : []).filter((t) => TAGS.includes(t)))],
-    why: String(v.why ?? '').trim().slice(0, 200),
+    why: String(v.why ?? '').trim().slice(0, 160),
   };
 }
 
@@ -143,7 +146,10 @@ export async function askOllama({ base, model, profile, event, fetchImpl = fetch
       model,
       stream: false,
       format: VERDICT_SCHEMA,
-      options: { temperature: 0 },
+      // 0.6, not 0: at 0 every sax listing got the same sentence. The
+      // schema still holds the shape, and verdicts are cached, so a score
+      // that wobbles between runs is asked once per listing, not weekly.
+      options: { temperature: 0.6 },
       messages: [
         { role: 'system', content: systemPrompt(profile) },
         { role: 'user', content: listingPrompt(event) },
@@ -244,6 +250,9 @@ async function main() {
   const mac = arg('wake-mac', process.env.WAKE_MAC);
   const broadcast = arg('wake-broadcast', process.env.WAKE_BROADCAST ?? '255.255.255.255');
   const waitMs = Number(arg('wait', '180')) * 1000;
+  // s3://bucket/key. Prod only (gigs-prod, whose role can write this one
+  // object); dev and hand runs leave it unset and only write --out.
+  const upload = arg('upload', process.env.UPLOAD_TO);
   if (!eventsSrc || !out || !base) {
     console.error('usage: judge.mjs --events <url|file> --out <file> --ollama <url> [--previous <url|file>]');
     process.exit(1);
@@ -308,6 +317,24 @@ async function main() {
   await writeFile(out, JSON.stringify(payload, null, 1));
   const live = Object.values(verdicts).filter((v) => v.live_band).length;
   console.log(`${Object.keys(verdicts).length} verdicts (${live} live) -> ${out}`);
+
+  if (upload) {
+    const m = upload.match(/^s3:\/\/([^/]+)\/(.+)$/);
+    if (!m) throw new Error(`--upload wants s3://bucket/key, got ${upload}`);
+    const region = process.env.AWS_REGION ?? process.env.AWS_DEFAULT_REGION;
+    const { AWS_ROLE_ARN: roleArn, AWS_WEB_IDENTITY_TOKEN_FILE: tokenFile } = process.env;
+    if (!region || !roleArn || !tokenFile) {
+      throw new Error('--upload needs AWS_REGION, AWS_ROLE_ARN and AWS_WEB_IDENTITY_TOKEN_FILE (the pod identity webhook sets the last two)');
+    }
+    const credentials = await webIdentityCredentials({ region, roleArn, tokenFile });
+    // Five minutes: the role cannot invalidate the CDN, so this is how long
+    // the caches may show last week's verdicts. events.json uses the same.
+    await putObject({
+      bucket: m[1], key: m[2], body: JSON.stringify(payload), region,
+      contentType: 'application/json', cacheControl: 'public,max-age=300', credentials,
+    });
+    console.log(`uploaded -> ${upload}`);
+  }
 }
 
 if (import.meta.url === pathToFileURL(process.argv[1]).href) {

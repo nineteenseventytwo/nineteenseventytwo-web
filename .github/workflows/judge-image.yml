@@ -16,12 +16,14 @@ on:
     branches: [main]
     paths:
       - events/src/judge.mjs
+      - events/src/s3put.mjs
       - events/Dockerfile
       - events/judge-version.txt
       - .github/workflows/judge-image.yml
   pull_request:
     paths:
       - events/src/judge.mjs
+      - events/src/s3put.mjs
       - events/Dockerfile
       - events/judge-version.txt
       - .github/workflows/judge-image.yml

@@ -163,13 +163,8 @@ function render([data, verdictFile]) {
   }
 
   const verdicts = verdictFile?.verdicts ?? null;
-  const judgedCount = verdicts ? events.filter((e) => verdicts[e.id]).length : 0;
-  status.textContent +=
-    judgedCount === events.length
-      ? ` Picked by ${verdictFile.model}.`
-      : judgedCount > 0
-        ? ` Picked by ${verdictFile.model}; ${events.length - judgedCount} newer listings by keyword until it catches up.`
-        : ' Picked by keyword this week - the model has not judged this list.';
+  // How the picks were made is not the page's business; only its date is.
+  // (verdicts.json still records the model, for whoever reads the data.)
 
   const weeks = weekSections(events, verdicts);
   root.append(
