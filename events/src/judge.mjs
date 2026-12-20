@@ -28,6 +28,7 @@ import { createSocket } from 'node:dgram';
 import { pathToFileURL } from 'node:url';
 import { putObject, webIdentityCredentials } from './s3put.mjs';
 import { DEFAULT_USER_AGENT, enrich, isThin } from './enrich.mjs';
+import { opnsenseWake } from './opnsense.mjs';
 
 // Bump when the prompt or schema changes in a way that should re-ask about
 // every gig, not just new ones.
@@ -298,7 +299,20 @@ async function main() {
   const verdicts = { ...keep };
   if (ask.length) {
     if (mac) {
-      await wake(mac, broadcast).catch((e) => console.error(`wake-on-LAN failed to send: ${e.message}`));
+      // OPNsense when configured: a broadcast from a pod never reaches the
+      // PC (ADR-0023). The broadcast stays for running the judge by hand
+      // from a machine on VLAN 20.
+      const o = process.env;
+      if (o.OPNSENSE_URL) {
+        await opnsenseWake({
+          url: o.OPNSENSE_URL, key: o.OPNSENSE_KEY, secret: o.OPNSENSE_SECRET,
+          iface: o.OPNSENSE_WOL_INTERFACE, mac, caFile: o.OPNSENSE_CA,
+        })
+          .then((answer) => console.log(`woke via OPNsense${answer ? `: ${answer}` : ''}`))
+          .catch((e) => console.error(`wake via OPNsense failed: ${e.message}`));
+      } else {
+        await wake(mac, broadcast).catch((e) => console.error(`wake-on-LAN failed to send: ${e.message}`));
+      }
     }
     const state = await waitForOllama(base, { waitMs });
     if (state === 'down') {

@@ -18,6 +18,7 @@ on:
       - events/src/judge.mjs
       - events/src/s3put.mjs
       - events/src/enrich.mjs
+      - events/src/opnsense.mjs
       - events/Dockerfile
       - events/judge-version.txt
       - .github/workflows/judge-image.yml
@@ -26,6 +27,7 @@ on:
       - events/src/judge.mjs
       - events/src/s3put.mjs
       - events/src/enrich.mjs
+      - events/src/opnsense.mjs
       - events/Dockerfile
       - events/judge-version.txt
       - .github/workflows/judge-image.yml
