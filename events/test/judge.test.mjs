@@ -4,6 +4,7 @@ import {
   askOllama, listingHash, listingPrompt, magicPacket, normalizeVerdict, plan, profileHash, systemPrompt,
   waitForOllama, VERDICT_SCHEMA,
 } from '../src/judge.mjs';
+import { clip } from '../src/judge.mjs';
 
 const profile = { taste: 'Shoegaze, not DJs.', favourites: ['Nothing'], genres: ['shoegaze', 'goth'] };
 const event = {
@@ -55,7 +56,7 @@ test('plan keeps a verdict only for an unchanged listing under the same profile'
   assert.equal(plan([event], null, pHash).ask.length, 1);
 });
 
-test('askOllama sends the schema at temperature 0.6 and parses the reply', async () => {
+test('askOllama sends the schema at temperature 0 and parses the reply', async () => {
   let sent;
   const fetchImpl = async (url, init) => {
     sent = { url: String(url), body: JSON.parse(init.body) };
@@ -65,7 +66,7 @@ test('askOllama sends the schema at temperature 0.6 and parses the reply', async
   assert.deepEqual(v, { live_band: false, vibe: 2, tags: [], why: 'A club night.' });
   assert.equal(sent.url, 'http://gpu:11434/api/chat');
   assert.deepEqual(sent.body.format, VERDICT_SCHEMA);
-  assert.equal(sent.body.options.temperature, 0.6);
+  assert.equal(sent.body.options.temperature, 0);
   assert.equal(sent.body.stream, false);
   assert.deepEqual(sent.body.messages.map((m) => m.role), ['system', 'user']);
 
@@ -99,4 +100,14 @@ test('magicPacket is 6 x FF then the MAC 16 times', () => {
   assert.equal(p.subarray(96).toString('hex'), 'aabbccddeeff');
   assert.equal(magicPacket('AA-BB-CC-DD-EE-FF').toString('hex'), p.toString('hex'));
   assert.throws(() => magicPacket('aa:bb'), /not a MAC/);
+});
+
+test('clip: a run-on why is cut at a whole word and trails off', () => {
+  assert.equal(clip('roella has a sax up front'), 'roella has a sax up front');
+  const long = 'imagine a jazz club in a 70s film, where the musicians are all cool and detached, and the saxophone player\'s cat wanders onto the stage';
+  const cut = clip(long);
+  assert.ok(cut.length <= 121, cut);
+  assert.ok(cut.endsWith('…'));
+  assert.ok(long.startsWith(cut.slice(0, -1)));
+  assert.doesNotMatch(cut, /[\s,]…$/);
 });

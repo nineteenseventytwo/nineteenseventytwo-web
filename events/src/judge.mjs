@@ -98,16 +98,20 @@ export function systemPrompt(profile) {
     '  Being on at a small venue is not enough. "chill" only when the listing describes the music',
     '  that way. "close to my favourites" only when the act resembles a named favourite.',
     '  No tags is the usual answer.',
-    '- why: a one-liner for their gig page, at most 14 words. The voice is effortlessly cool',
-    '  and unbothered: a sun-warmed surfer who loves a good time, crossed with a drifter who',
-    '  has seen it all and shrugs at most of it. Relaxed, dry, a little wry, never trying',
-    '  hard. Mostly lowercase is fine. One exclamation mark at most, usually none. No',
+    '- why: ONE short line for their gig page, 14 words or fewer - count them. The voice',
+    '  is effortlessly cool and unbothered: a sun-warmed surfer who loves a good time,',
+    '  crossed with a drifter who has seen it all and shrugs at most of it. Relaxed, dry, a',
+    '  little wry, never trying hard. Mostly lowercase is fine. One exclamation mark at most, usually none. No',
     '  catchphrases, no slogans from films or cartoons, no "mate", no "get ready", no hype.',
     '  When it matches, say so like it is obvious and no big deal - quiet approval of the',
     '  thing in the listing they love.',
+    '  Talk about the gig, not about anyone: no "I", "me", "my", and never mention their',
+    '  taste or genres directly.',
     '  When the listing says little, stay easy about it: a lazy shrug, a hunch, drifting in',
     '  to see what happens. Never write "no reason", "no information", "just a guess",',
-    '  "sorry" or "not for you".',
+    '  "sorry" or "not for you", and do not start the line with "no".',
+    '  Cool is never mean: never put down an artist, their music or their audience. Not',
+    '  their sound? Say what it is and let it be - no "not my thing", no "nothing special".',
     '  When nothing matches at all, an off-the-wall non-review is welcome, told deadpan as',
     '  if it were nothing: a made-up story or omen sparked by the name - a relative, a pet,',
     '  a dream, a wave, a stray cat - so unlikely nobody could take it as fact. It is about',
@@ -138,6 +142,14 @@ export function listingPrompt(e, notes = '') {
 }
 
 /** Whatever the model said, as a verdict the page can trust the shape of. */
+// The prompt asks for 14 words and a small model sometimes writes 50. Past
+// 120 characters, cut at the last whole word and trail off - it suits the voice.
+const WHY_MAX = 120;
+export function clip(why) {
+  if (why.length <= WHY_MAX) return why;
+  return `${why.slice(0, WHY_MAX).replace(/[\s,;:.-]+\S*$/, '')}…`;
+}
+
 export function normalizeVerdict(raw) {
   const v = typeof raw === 'string' ? JSON.parse(raw) : raw;
   if (typeof v?.live_band !== 'boolean') throw new Error('no live_band');
@@ -147,7 +159,7 @@ export function normalizeVerdict(raw) {
     live_band: v.live_band,
     vibe: Math.min(10, Math.max(0, vibe)),
     tags: [...new Set((Array.isArray(v.tags) ? v.tags : []).filter((t) => TAGS.includes(t)))],
-    why: String(v.why ?? '').trim().slice(0, 160),
+    why: clip(String(v.why ?? '').trim()),
   };
 }
 
@@ -159,10 +171,12 @@ export async function askOllama({ base, model, profile, event, notes = '', fetch
       model,
       stream: false,
       format: VERDICT_SCHEMA,
-      // 0.6, not 0: at 0 every sax listing got the same sentence. The
-      // schema still holds the shape, and verdicts are cached, so a score
-      // that wobbles between runs is asked once per listing, not weekly.
-      options: { temperature: 0.6 },
+      // Back to 0 (was 0.6 in 0.2.0-0.3.1). At 0.6 the same listing scored
+      // 9 on one run and 2 on the next (Julian Siegel, 2026-12-20 trial), so
+      // Picks would reshuffle at random. Without quotable example lines the
+      // why still varies listing to listing at 0; only the wildest non-reviews
+      // are lost, and steady picks matter more.
+      options: { temperature: 0 },
       messages: [
         { role: 'system', content: systemPrompt(profile) },
         { role: 'user', content: listingPrompt(event, notes) },
